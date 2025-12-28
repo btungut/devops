@@ -5,17 +5,45 @@ inputs:
   gitToken:
     required: true
     description: "Git token"
-  app-fetch-depth:
+  checkoutGitOps:
     required: false
-    description: "App fetch depth"
+    default: "false"
+    description: "Checkout gitops repository"
+  gitOpsBranch:
+    required: false
+    default: "dev"
+    description: "Gitops branch"
+  persistCredentialsForAppRepo:
+    required: false
+    default: "false"
+    description: "Allow persist credentials for app repository"
 
 runs:
   using: "composite"
   steps:
 
+    - name: cleanup workspace
+      shell: bash
+      run: |
+        set -euo pipefail
+        rm -rf $GITHUB_WORKSPACE/*
+
+    - name: checkout gitops
+      if: ${{ inputs.checkoutGitOps == 'true' }}
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 100
+        repository: ${{ github.repository_owner }}/gitops
+        ref: ${{ inputs.gitOpsBranch }}
+        token: ${{ inputs.gitToken }}
+        persist-credentials: true
+        clean: true
+        path: gitops
+
     - name: checkout devops
       uses: actions/checkout@v4
       with:
+        fetch-depth: 100
         repository: ${{ github.repository_owner }}/devops
         ref: master
         token: ${{ inputs.gitToken }}
@@ -25,15 +53,36 @@ runs:
     - name: checkout app
       uses: actions/checkout@v4
       with:
-        fetch-depth: ${{ inputs.app-fetch-depth || 1 }}
+        fetch-depth: 100
         clean: true
         token: ${{ inputs.gitToken }}
-        persist-credentials: true
         path: app
+        persist-credentials: ${{ inputs.persistCredentialsForAppRepo }}
 
     - name: git options
       shell: bash
       run: |
-        git config --global user.email "github-actions[bot]@users.noreply.github.com"
-        git config --global user.name "github-actions[bot]"
-      working-directory: app
+        set -euo pipefail
+
+        pushd devops
+        chmod +x scripts/*
+        popd
+
+        if [ -d "gitops" ]; then
+          pushd gitops
+          git fetch
+          git checkout ${{ inputs.gitOpsBranch }}
+          git pull origin ${{ inputs.gitOpsBranch }}
+          git config --global user.email "${{ inputs.gitOpsBranch }}@gitops.local"
+          git config --global user.name "github-actions[${{ inputs.gitOpsBranch }}]"
+          popd
+        fi
+
+        IS_PERS_APP_REPO=$(echo ${{ inputs.persistCredentialsForAppRepo }} | tr '[:upper:]' '[:lower:]')
+        if [ "${IS_PERS_APP_REPO}" == "true" ]; then
+          echo "Persisting credentials for app repository"
+          pushd app
+          git config --global user.email "admin@gitops.local"
+          git config --global user.name "github-actions[app]"
+          popd
+        fi
